@@ -1,298 +1,295 @@
-# Bayer Image Reconstruction & JPEG Coefficient Loss
+# Restoring color from incomplete images
 
-**Individual coursework · 15 October – 16 November 2025**  
-멀티미디어공학 개인 프로젝트 · **2025.10.15 – 2025.11.16**
+**Individual project · Multimedia Engineering · October 15 – November 16, 2025**
 
-[English](#-english) · [한국어](#-한국어) · [Architecture](#architecture)
+What can a noisy color sensor recover if it also has a cleaner grayscale view of the same scene? I kept color differences from the sensor and replaced brightness with the aligned grayscale observation. On one simulated scene, reconstruction quality rose from **21.73 to 27.50 dB**.
 
-I simulated a color sensor and tested how to recover an image when color samples are noisy or transform coefficients go missing. I designed the comparisons, implemented the processing steps using Python and OpenCV, and evaluated them against the source image.
+![Bayer-only reconstruction on the left and intensity fusion on the right](docs/assets/fusion-comparison.jpg)
 
-**One-image case study.** With simulated RGB noise σ=25 and an aligned intensity observation at σ=5, the fused pipeline scored **27.50 dB** versus **21.73 dB** for Bayer alone. The 5.77 dB gap includes the benefit of the extra input.
+| Noisy scene | PSNR | Change |
+|:---|---:|---:|
+| Bayer alone | 21.73 dB | Baseline |
+| **Bayer + grayscale** | **27.50 dB** | **+5.77 dB** |
 
-제가 직접 구성한 두 실험은 같은 사진에서 출발합니다. 색 복원에서는 잡음이 적은 밝기 정보를 결합했고, 압축 실험에서는 계수 오류의 종류에 따라 복원 품질이 얼마나 달라지는지 비교했습니다.
+Look at the sky above the ridgeline and the reflection below it. The fused image has fewer colored speckles. Both paths use the same noisy Bayer frame. Only the second receives a cleaner brightness measurement, so the gain includes the value of that extra input.
 
-## Architecture
+**My contribution** — I built the sensor simulation, chose the comparison methods, designed the brightness fusion and coefficient recovery experiments, and evaluated the outputs. OpenCV supplies the interpolation, denoising and transform primitives.
 
-Teal boxes show the steps I implemented or integrated. Gray boxes show data. The diagrams follow the current CLI.  
-청록색은 직접 구성한 처리 단계, 회색은 데이터입니다. 그림은 현재 저장소의 실행 코드 기준입니다.
-
-### 1. System overview · 전체 구조
-
-```mermaid
-flowchart TD
- A["Photo"] --> B["Load and crop RGB"]
- B --> C["Simulate Bayer sampling"]
- C --> D["Restore color and compare filters"]
- B --> E["Grayscale and block DCT"]
- E --> F["Quantize and simulate damage"]
- F --> G["Reconstruct grayscale"]
- D --> H["Evaluate against reference"]
- G --> H
- H --> I["Metrics and plots"]
- class B,C,D,E,F,G,H mine
- class A,I data
- classDef mine fill:#ccfbf1,stroke:#0f766e,color:#134e4a
- classDef data fill:#f1f5f9,stroke:#64748b,color:#0f172a
-```
-
-Both experiments start from the same RGB reference. A separate grayscale branch isolates compression effects from demosaicing errors. Each branch compares its output with the matching reference.
-
-### 2. Reference paths · 기준 영상 데이터 흐름
-
-```mermaid
-flowchart TD
- A["load_rgb"] -->|"RGB uint8 H×W×3"| B["mosaic_grbg"]
- B -->|"Bayer uint8 H×W"| C["demosaic_grbg"]
- C -->|"RGB uint8 H×W×3"| D["image_metrics"]
- A -->|"Reference uint8 H×W×3"| D
- A -->|"RGB uint8 H×W×3"| E["RGB to gray"]
- E -->|"Gray uint8 H×W"| F["dct_quantize"]
- F -->|"Padded int32 coefficients P×Q"| G["restore_from_quantized and crop"]
- G -->|"Gray uint8 H×W"| H["image_metrics"]
- E -->|"Reference uint8 H×W"| H
- D -->|"PSNR and SSIM floats"| I["metrics.json"]
- H -->|"PSNR and SSIM floats"| I
- class A,B,C,D,E,F,G,H mine
- class I data
- classDef mine fill:#ccfbf1,stroke:#0f766e,color:#134e4a
- classDef data fill:#f1f5f9,stroke:#64748b,color:#0f172a
-```
-
-H and W are the even image dimensions. P and Q round each dimension up to a multiple of eight. The CLI crops the reconstruction before scoring, whereas the original coursework included padding in JPEG metrics.
-
-### 3. Intensity fusion · 밝기 결합 상세
-
-```mermaid
-flowchart TD
- A["Reference RGB"] --> B["add_rgb_noise · sigma 25"]
- B --> C["mosaic_grbg"]
- C --> D["Single-channel NLM then VNG"]
- C --> E["VNG demosaicing"]
- A --> F["Grayscale plus noise · sigma 5"]
- F --> G["Intensity NLM"]
- E -->|"RGB provides Cr and Cb"| H["fuse_intensity · replace Y"]
- G -->|"Denoised Y"| H
- D --> I["image_metrics"]
- H --> I
- A -->|"Reference"| I
- class B,C,D,E,F,G,H,I mine
- class A data
- classDef mine fill:#ccfbf1,stroke:#0f766e,color:#134e4a
- classDef data fill:#f1f5f9,stroke:#64748b,color:#0f172a
-```
-
-Both paths share the same noisy Bayer frame. I kept chroma from VNG and replaced luminance with a denoised grayscale observation. The extra observation is simulated from the original photograph, so this experiment assumes perfect registration.
-
-> **Reading the results** · The tables use original report values, not a benchmark of the refactored CLI. The order comparison also changes the NLM variant.  
-> **결과 해석** · 표는 과제 당시 보고서 기준입니다. 현재 코드는 패딩을 제외하고 평가하며, 잡음 제거 순서 실험에서는 필터 종류도 함께 달라집니다.
-
-# 🇰🇷 한국어
-
-## 멀티미디어 영상처리 실험
-
-멀티미디어 영상 파이프라인의 두 핵심 단계인 **Bayer 디모자이킹 및 잡음 제거**와 **JPEG 방식 DCT 압축, 계수 손상 및 복원**을 분석하고 구현한 Python 프로젝트입니다.
-
-멀티미디어공학 수업 프로젝트의 선형적인 Colab 코드를 재사용 가능한 함수와 명령행 프로그램으로 리팩터링하고, 난수 시드를 고정해 실험을 재현할 수 있도록 개선했습니다.
-
-## 핵심 구현
-
-- GRBG Bayer 모자이크 생성 및 Bilinear/VNG 디모자이킹 비교
-- 채널별 Gaussian 센서 잡음 시뮬레이션
-- 디모자이킹과 잡음 제거의 처리 순서 비교
-- Bayer 영상과 intensity 영상의 YCrCb 밝기 채널 결합
-- 8x8 DCT, JPEG 양자화, 역변환 및 PSNR/SSIM 평가
-- Additive, dropout, sign-flip, coefficient-shift 손상 모델
-- Zero, mean, DC/AC hybrid 및 cubic-spline 계수 복원 전략
-
-## 주요 실험 결과
-
-아래 수치는 원본 보고서에서 774x620 입력 영상 한 장을 대상으로 측정한 결과입니다. 잡음 실험 결과는 난수 시드에 따라 달라질 수 있습니다.
-
-| 실험 | 기준 결과 | 제안/최고 결과 |
-|---|---:|---:|
-| 디모자이킹 | Bilinear 38.22 dB | VNG **43.25 dB** |
-| 디모자이킹 SSIM | Bilinear 0.9800 | VNG **0.9901** |
-| 채널 잡음 환경의 처리 순서 | Denoise -> demosaic 25.00 dB | Demosaic -> denoise **30.87 dB** |
-| 깨끗한 intensity 결합 | VNG 43.25 dB | VNG + intensity **44.85 dB** |
-| 잡음 환경의 하이브리드 센싱 | Bayer only 21.73 dB | Bayer + intensity **27.50 dB** |
-| JPEG 복원 | - | **39.46 dB** |
-
-## 시각적 결과
-
-아래 비교 이미지는 원본 실험 보고서에서 결과 영역만 추출한 것입니다. 이름, 학번 등 개인정보와 보고서 메타데이터는 포함하지 않았습니다.
-
-### 디모자이킹 및 처리 순서
-
-![원본과 Bilinear 및 VNG 디모자이킹 결과 비교](docs/assets/demosaicing-comparison.png)
-
-VNG는 Bilinear의 38.22 dB보다 높은 43.25 dB를 기록했습니다. 채널별 Bayer 잡음 환경에서는 디모자이킹 후 잡음을 제거하는 순서가 반대 순서보다 세부 정보를 더 잘 보존했습니다.
-
-![디모자이킹 후 잡음 제거와 잡음 제거 후 디모자이킹 비교](docs/assets/noise-order-comparison.png)
-
-### Intensity 채널 결합
-
-![VNG 복원과 Y채널 intensity 결합 결과 비교](docs/assets/clean-intensity-fusion.png)
-
-복원된 밝기 채널을 정렬된 intensity 관측값으로 교체해 깨끗한 영상의 PSNR을 44.85 dB까지 높였습니다. 잡음 환경에서도 Bayer 단독 방식의 21.73 dB를 하이브리드 센싱 방식으로 27.50 dB까지 개선했습니다.
-
-![Bayer 단독 복원과 Bayer 및 intensity 하이브리드 센싱 비교](docs/assets/noisy-hybrid-fusion.png)
-
-### JPEG 방식 변환 실험
-
-![원본 grayscale 영상과 JPEG 방식 DCT 복원 결과](docs/assets/jpeg-reconstruction.png)
-
-8x8 DCT와 양자화 파이프라인은 영상을 PSNR 39.46 dB로 복원했습니다. 서로 다른 계수 손상은 역변환 후 공간 영역에서 손상 유형별로 구분되는 artifact를 만들었습니다.
-
-![Additive, dropout, sign-flip 및 shift 계수 손상 비교](docs/assets/coefficient-corruption.png)
-
-### 재현성 관련 정정
-
-원본 DC/AC 복원은 소실 전 이웃 계수를 읽었고, 스플라인은 원본 복사본에서 시작해 임시 배열에만 기록했습니다. 현재 DC/AC 구현은 마스크로 유효한 이웃을 고릅니다. 스플라인은 8×8 부분 배열을 펼칠 때 복사본이 생길 수 있어 기록 여부를 추가 검증해야 합니다. 두 방식의 기존 점수와 표·화면이 다른 JPEG SSIM은 제외했습니다.
-
-## 설치 및 실행
-
-```bash
-python -m venv .venv
-
-# Windows
-.venv\Scripts\activate
-
-# macOS / Linux
-source .venv/bin/activate
-
-pip install -r requirements.txt
-python multimedia_project.py path/to/input.jpg --output-dir outputs --seed 42
-```
-
-실행 결과로 `metrics.json`과 디모자이킹, 잡음 처리 순서, intensity 결합, JPEG 계수 손상 및 복원 비교 이미지가 생성됩니다.
-
-## 구현 및 검증 관점
-
-- Bayer 샘플링 전 입력 영상의 가로·세로 크기를 보간 없이 짝수로 정리합니다.
-- DCT 실험에서는 grayscale 영상을 8의 배수 크기로 padding합니다.
-- NumPy `Generator`와 사용자 지정 시드로 난수 실험을 재현합니다.
-- PSNR과 SSIM은 위치가 정확히 정렬된 ground truth를 기준으로 계산합니다.
-- 공정한 비교를 위해 모든 계수 복원 방법에 동일한 손실 mask를 적용합니다.
-- 핵심 처리 함수에 대한 자동 테스트 4개를 GitHub Actions에서 실행합니다.
-
-## 한계
-
-- 보고된 수치는 단일 입력 영상으로 얻은 결과이므로 데이터셋 단위 benchmark로 해석할 수 없습니다.
-- Intensity 결합 실험은 두 센서 영상이 정렬되어 있다고 가정합니다.
-- Cubic 보간은 JPEG scan 순서가 아닌 평탄화된 계수 순서를 사용하는 단순화된 모델입니다.
-- Entropy coding이나 완전한 JPEG bitstream은 구현하지 않았습니다.
-
-## 개인정보 보호
-
-원본 수업 보고서에는 개인정보가 포함되어 있어 저장소에 공개하지 않았습니다. 공개 저장소에는 개인정보를 제거한 결과 이미지, 정량 지표 및 리팩터링한 소스 코드만 포함합니다.
-
-## 라이선스
-
-MIT
+[System design](#system-design) · [Color sampling](#color-sampling) · [Noise removal](#noise-removal) · [Intensity fusion](#intensity-fusion) · [JPEG transforms](#jpeg-transforms) · [Coefficient recovery](#coefficient-recovery) · [Run locally](#run-locally)
 
 ---
 
-# 🇺🇸 English
+## System design
 
-## Multimedia Image Processing Experiments
+I used one RGB photograph to ask two independent questions. What happens when a sensor records only one color per pixel? What happens when a transmission error changes a compressed coefficient? Feeding the original photograph into both branches keeps sensor errors out of the compression experiment.
 
-Python experiments for understanding two core stages of a multimedia imaging pipeline: **Bayer demosaicing and denoising**, and **JPEG-style DCT compression, coefficient corruption, and recovery**.
+```mermaid
+flowchart TD
+ A["Source photograph"] --> B["Decode and crop to even dimensions"]
+ B --> C["Simulate a Bayer sensor"]
+ B --> D["Convert to grayscale"]
+ C --> E["Reconstruct color and reduce noise"]
+ D --> F["Transform and quantize blocks"]
+ F --> G["Damage and recover coefficients"]
+ E --> H["Compare with matching reference"]
+ G --> H
+ H --> I["Metrics and comparison images"]
+ class B,C,D,E,F,G,H work
+ class A,I data
+ classDef work fill:#D5F6EA,stroke:#077B62,color:#104534
+ classDef data fill:#E3EFFF,stroke:#40689D,color:#143359
+ classDef test fill:#FFEDBC,stroke:#B88318,color:#553914
+```
 
-The project was originally developed as a multimedia engineering course project. It has been refactored from a linear Colab notebook into a reproducible command-line program with reusable functions and deterministic random seeds.
+Teal marks the processing steps I assembled. Blue marks data or observations. Gold highlights the alternative under test. The diagrams describe the Python CLI. Numerical results come from the original single-image coursework report.
 
-## Highlights
+### Data contracts
 
-- GRBG Bayer mosaicking and Bilinear/VNG demosaicing comparison
-- Channel-dependent Gaussian sensor-noise simulation
-- Demosaic-before-denoise vs. denoise-before-demosaic evaluation
-- YCrCb intensity fusion for hybrid Bayer/intensity sensing
-- 8x8 DCT, JPEG quantization, inverse reconstruction, and PSNR/SSIM evaluation
-- Additive, dropout, sign-flip, and coefficient-shift corruption models
-- Zero, mean, DC/AC hybrid, and cubic-spline recovery strategies
+| Stage | Array shape | Representation |
+|:---|:---|:---|
+| RGB reference | H × W × 3 | uint8, 0–255 |
+| Bayer samples | H × W | uint8, one color per site |
+| DCT input | P × Q | float32, zero-padded |
+| Quantized coefficients | P × Q | int32, 8 × 8 blocks |
+| Observation mask | P × Q | Boolean, true if received |
 
-## Reported Results
+H and W are even. P and Q round each dimension up to a multiple of eight. The CLI crops the restored grayscale image back to H × W before scoring.
 
-The following values were measured in the original report using one 774x620 input image. Noise experiments are stochastic; exact values depend on the random seed.
+---
 
-| Experiment | Baseline | Proposed / Best result |
-|---|---:|---:|
-| Demosaicing | Bilinear 38.22 dB | VNG **43.25 dB** |
-| Demosaicing SSIM | Bilinear 0.9800 | VNG **0.9901** |
-| Processing order under channel noise | Denoise -> demosaic 25.00 dB | Demosaic -> denoise **30.87 dB** |
-| Clean intensity fusion | VNG 43.25 dB | VNG + intensity **44.85 dB** |
-| Noisy hybrid sensing | Bayer only 21.73 dB | Bayer + intensity **27.50 dB** |
-| JPEG reconstruction | - | **39.46 dB** |
+## Color sampling
 
-## Visual Results
+A Bayer sensor measures one channel at each pixel. In every 2 × 2 GRBG tile, green occupies the top left and bottom right, red the top right and blue the bottom left. That leaves three quarters of the red and blue samples to estimate.
 
-All comparisons below are extracted from the original experiment report. Only result regions are included; personal information and report metadata have been removed.
+```mermaid
+flowchart TD
+ A["load_rgb"] -->|"RGB · uint8 · H×W×3"| B["mosaic_grbg"]
+ B -->|"GRBG · uint8 · H×W"| C["Bilinear interpolation"]
+ B -->|"GRBG · uint8 · H×W"| D["Variable Number of Gradients"]
+ C -->|"RGB · uint8 · H×W×3"| E["image_metrics"]
+ D -->|"RGB · uint8 · H×W×3"| E
+ A -->|"Reference · RGB uint8"| E
+ E -->|"PSNR in dB · SSIM score"| F["metrics.json"]
+ class A,B,C,E work
+ class D test
+ class F data
+ classDef work fill:#D5F6EA,stroke:#077B62,color:#104534
+ classDef data fill:#E3EFFF,stroke:#40689D,color:#143359
+ classDef test fill:#FFEDBC,stroke:#B88318,color:#553914
+```
 
-### Demosaicing and Processing Order
+I removed an odd final row or column when necessary. Resizing would interpolate the very pixels used as ground truth. I then passed the same mosaic to both OpenCV methods so that both estimated exactly the same missing samples.
 
-![Original image compared with Bilinear and VNG demosaicing](docs/assets/demosaicing-comparison.png)
+![Reference, bilinear interpolation and VNG reconstruction](docs/assets/demosaicing-comparison.png)
 
-VNG improved reconstruction from 38.22 dB to 43.25 dB. Under channel-dependent Bayer noise, applying demosaicing before denoising preserved substantially more detail than reversing the order.
+| Method | PSNR ↑ | SSIM ↑ |
+|:---|---:|---:|
+| Bilinear | 38.22 dB | 0.9800 |
+| **VNG** | **43.25 dB** | **0.9901** |
+| **Difference** | **+5.03 dB** | **+0.0101** |
 
-![Demosaic-then-denoise compared with denoise-then-demosaic](docs/assets/noise-order-comparison.png)
+Bilinear interpolation averages nearby samples. VNG uses local gradients to choose directions, which can reduce averaging across an edge. Both pixel fidelity (PSNR) and structural similarity (SSIM) favored VNG on this image, so I used it in the noise experiments.
 
-### Intensity-Channel Fusion
+---
 
-![Clean VNG reconstruction compared with Y-channel intensity fusion](docs/assets/clean-intensity-fusion.png)
+## Noise removal
 
-Replacing the reconstructed luminance channel with an aligned intensity observation improved the clean result to 44.85 dB. The same strategy increased the noisy hybrid-sensing result from 21.73 dB to 27.50 dB.
+Should a filter see the raw mosaic or the reconstructed color image? I added independent Gaussian noise to red, green and blue with standard deviations of **20, 15 and 25** on the 0–255 scale. I generated one noisy mosaic and reused it for both paths.
 
-![Bayer-only reconstruction compared with hybrid Bayer and intensity sensing](docs/assets/noisy-hybrid-fusion.png)
+```mermaid
+flowchart TD
+ A["Same noisy GRBG frame"] --> B["Single-channel non-local means"]
+ B --> C["VNG reconstruction"]
+ A --> D["VNG reconstruction"]
+ D --> E["Color non-local means"]
+ C --> F["Compare with original RGB"]
+ E --> F
+ class A data
+ class B,C,F work
+ class D,E test
+ classDef work fill:#D5F6EA,stroke:#077B62,color:#104534
+ classDef data fill:#E3EFFF,stroke:#40689D,color:#143359
+ classDef test fill:#FFEDBC,stroke:#B88318,color:#553914
+```
 
-### JPEG-Style Transform Experiments
+![Noisy sensor input and the two processing orders](docs/assets/noise-order-comparison.png)
 
-![Original grayscale image and JPEG-style DCT reconstruction](docs/assets/jpeg-reconstruction.png)
+| First operation | Second operation | PSNR ↑ |
+|:---|:---|---:|
+| Grayscale NLM | VNG | ≈25.0 dB |
+| **VNG** | **Color NLM** | **≈30.9 dB** |
 
-The 8x8 DCT and quantization pipeline reconstructed the image at 39.46 dB. Coefficient-level perturbations show how different error models produce distinct spatial artifacts after inverse transformation.
+Non-local means (NLM) compares similar patches. Before reconstruction, adjacent samples can represent different colors. After reconstruction, the color filter can compare full RGB neighborhoods. Both filters used a 7 × 7 template and a 21 × 21 search window.
 
-![Visual effects of additive, dropout, sign-flip, and shift coefficient corruption](docs/assets/coefficient-corruption.png)
+**Interpretation.** The order and the filter variant changed together. The result supports the second pipeline on this input. The report table and screenshot differ slightly, so the values above are rounded.
 
-### Reproducibility Correction
+---
 
-The original DC/AC method could read lost neighbors from the clean coefficients. The CLI checks the validity mask. The original spline method started with intact coefficients and wrote to a temporary copy. In the CLI, reshaping a non-contiguous block can still create a copy, so write-back needs verification. Both historical recovery scores are excluded, as is JPEG SSIM because the table and screenshot disagree.
+## Intensity fusion
 
-## Installation and Usage
+The sensor model provides a second observation at the same resolution. I simulated it from the original photograph so that each grayscale pixel aligned with its color counterpart. RGB noise had standard deviation 25 per channel, compared with 5 for intensity.
+
+```mermaid
+flowchart TD
+ A["RGB reference"] --> B["Add noise · σ 25 per channel"]
+ B --> C["GRBG sampling"]
+ C --> D["NLM then VNG"]
+ C --> E["VNG then RGB to YCrCb"]
+ A --> F["Convert to grayscale"]
+ F --> G["Add noise · σ 5"]
+ G --> H["Intensity NLM · h = 5"]
+ E -->|"Keep Cr and Cb"| I["Replace Y"]
+ H -->|"Denoised luminance"| I
+ I --> J["Convert to RGB"]
+ J --> K["Compare with original RGB"]
+ D --> K
+ class A data
+ class B,C,D,E,F,G,H,K work
+ class I,J test
+ classDef work fill:#D5F6EA,stroke:#077B62,color:#104534
+ classDef data fill:#E3EFFF,stroke:#40689D,color:#143359
+ classDef test fill:#FFEDBC,stroke:#B88318,color:#553914
+```
+
+### Why replace only Y?
+
+Y carries brightness, while Cr and Cb carry color differences. A grayscale image can supply brightness but cannot reconstruct color on its own. I used the following operation inside `fuse_intensity` after checking that both images had the same dimensions.
+
+```python
+ycrcb = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2YCrCb)
+ycrcb[..., 0] = intensity
+return cv2.cvtColor(ycrcb, cv2.COLOR_YCrCb2RGB)
+```
+
+| Input condition | Bayer only | With intensity | Gain |
+|:---|---:|---:|---:|
+| Clean | 43.25 dB | 44.85 dB | **+1.60 dB** |
+| Noisy | 21.73 dB | 27.50 dB | **+5.77 dB** |
+
+The clean case uses an ideal brightness reference. The noisy case changes both the available information and the filtering path. A physical sensor pair would also introduce alignment and exposure differences.
+
+---
+
+## JPEG transforms
+
+**The edge case.** The input had 774 rows and 620 columns. The final 8 × 4 strip could not be divided elementwise by an 8 × 8 quantization table. I added two rows and four columns of zeros, preserving all source pixels and producing **97 × 78 = 7,566 blocks**.
+
+```mermaid
+flowchart TD
+ A["Grayscale · 774 × 620"] --> B["Pad to 776 × 624"]
+ B --> C["8 × 8 blocks · subtract 128"]
+ C --> D["DCT · divide by table · round"]
+ D --> E["Clean coefficients"]
+ D --> F["Apply one corruption model"]
+ E --> G["Multiply by table · inverse DCT"]
+ F --> G
+ G --> H["Add 128 · clip to 0–255"]
+ H --> I["Crop in CLI and score"]
+ class A,E data
+ class B,C,D,G,H,I work
+ class F test
+ classDef work fill:#D5F6EA,stroke:#077B62,color:#104534
+ classDef data fill:#E3EFFF,stroke:#40689D,color:#143359
+ classDef test fill:#FFEDBC,stroke:#B88318,color:#553914
+```
+
+| Coefficient operation | PSNR ↑ | Change |
+|:---|---:|---:|
+| **Quantization only** | **39.46 dB** | Reference |
+| Zero selected values | 18.90 dB | −20.56 dB |
+| Reverse signs | 12.90 dB | −26.56 dB |
+| Copy next value | 12.52 dB | −26.94 dB |
+| Add Gaussian noise | 7.57 dB | **−31.89 dB** |
+
+The first three errors use a selection probability of 20%. Additive noise affects every coefficient with rounded Gaussian samples at σ = 3. The comparison therefore reflects both error type and exposure. The shift operation uses the flattened frame and can cross block boundaries.
+
+[View baseline reconstruction](docs/assets/jpeg-reconstruction.png) · [Compare all four errors](docs/assets/coefficient-corruption.png)
+
+---
+
+## Coefficient recovery
+
+I sampled a separate loss mask with a 10% probability per coefficient. Every recovery method received the same missing positions. The mask matters because quantization can produce valid zeros that are indistinguishable from missing values by magnitude alone.
+
+```mermaid
+flowchart TD
+ A["Quantized coefficients"] --> B["coefficient_loss"]
+ B -->|"Damaged int32 array + Boolean mask"| C["impute_coefficients"]
+ C --> D["Keep zeros"]
+ C --> E["Local mean"]
+ C --> F["Adjacent DC values"]
+ C --> G["Spline within each block"]
+ D --> H["Restore and crop"]
+ E --> H
+ F --> H
+ G --> H
+ H --> I["Score against grayscale reference"]
+ class A,I data
+ class B,C,D,E,H work
+ class F,G test
+ classDef work fill:#D5F6EA,stroke:#077B62,color:#104534
+ classDef data fill:#E3EFFF,stroke:#40689D,color:#143359
+ classDef test fill:#FFEDBC,stroke:#B88318,color:#553914
+```
+
+### Why a local average can fail
+
+In the original report's final table, filling gaps with a local mean scored **19.39 dB**, below zero filling at **22.01 dB**. The original window included missing zeros. It also mixed the DC term, which carries a block's average brightness, with AC terms that encode spatial variation.
+
+I separated those roles. For a missing DC term, the hybrid method looks at the DC positions of neighboring blocks. Missing AC terms stay at zero. The CLI checks which neighbors survived before calculating their mean.
+
+### Which results can be trusted?
+
+- **DC/AC recovery.** The coursework version could access uncorrupted neighbors. Its score is excluded because those values may be unavailable to a decoder.
+- **Spline recovery.** The original implementation wrote to a temporary copy while the output retained clean data. A valid test must show that the damaged array changes at missing positions while known positions remain intact.
+- **JPEG SSIM.** The report table and screenshot disagree. The JPEG comparisons above use PSNR only.
+
+---
+
+## Run locally
+
+The original coursework used Colab. The repository version exposes the experiments through [multimedia_project.py](multimedia_project.py) and accepts an image path, output directory and random seed.
 
 ```bash
 python -m venv .venv
-
-# Windows
-.venv\Scripts\activate
-
-# macOS / Linux
 source .venv/bin/activate
-
-pip install -r requirements.txt
-python multimedia_project.py path/to/input.jpg --output-dir outputs --seed 42
+python -m pip install -r requirements.txt
+python multimedia_project.py photo.jpg --output-dir outputs --seed 42
 ```
 
-The command produces `metrics.json` and visual comparisons for demosaicing, processing order, intensity fusion, JPEG coefficient corruption, and recovery.
+On Windows PowerShell, activate the environment with `.venv\Scripts\Activate.ps1`. Replace `photo.jpg` with your own image.
 
-## Engineering and Validation Notes
+### Output guide
 
-- Input dimensions are cropped to even values without interpolation before Bayer sampling.
-- DCT experiments pad the grayscale image to multiples of eight.
-- Random experiments use NumPy's explicit `Generator` and a configurable seed.
-- PSNR and SSIM are measured against the correctly aligned ground truth.
-- Coefficient-recovery methods receive the same loss mask for a fair comparison.
-- Four automated tests for core processing functions run through GitHub Actions.
+| File in outputs/ | What to inspect |
+|:---|:---|
+| `metrics.json` | Scores for the supplied image |
+| `demosaicing_comparison.png` | Color artifacts at edges |
+| `noise_order_comparison.png` | Texture after each filter sequence |
+| `intensity_fusion.png` | Brightness detail under clean and noisy inputs |
+| `jpeg_corruption.png` | Artifacts from each error model |
+| `coefficient_recovery.png` | Missing-block reconstruction |
 
-## Limitations
+### Verification
 
-- The reported values were obtained from a single input image and should not be interpreted as dataset-level benchmarks.
-- The intensity-fusion experiment assumes an aligned intensity sensor.
-- Cubic interpolation follows flattened coefficient order, which is a simplified model rather than a JPEG-specific scan model.
-- This repository does not implement entropy coding or a complete JPEG bitstream.
+```bash
+python -m pip install pytest
+python -m pytest -q
+```
 
-## Privacy
+The four original tests passed on commit `88c3922`. Two additional checks exposed edge cases in that CLI. These are separate from the 2025 coursework measurements.
 
-The complete course report is excluded because it contains personal identifiers. The public repository includes only anonymized result crops, aggregate metrics, and refactored source code.
+| Diagnostic | Original CLI | Expected |
+|:---|:---|:---|
+| Solid RGB patch, center pixel | (30, 100, 200) | **(200, 100, 30)** |
+| Spline, missing index 2 in an 8 × 16 ramp | 0 | **2** |
 
-## License
+I verified a separate local patch with OpenCV 5.1.0. Explicit GRBG conversion codes preserved channel order for both algorithms. Assigning through `block.flat` wrote predictions back even when each block occupied only part of a row. All six tests passed with the patch. These checks verify implementation behavior, not image quality.
 
-MIT
+### Scope and sources
 
+The figures are excerpts from the October–November 2025 coursework report. The reported JPEG scores include padding. The CLI removes padding before scoring and uses a configurable seed. Running a new photograph measures a new case. The implementation covers transform coding through reconstruction and does not produce a JPEG bitstream or measure compression ratio.
+
+**Stack** · Python, NumPy, OpenCV, SciPy, scikit-image, Matplotlib
+
+**License** · [MIT](LICENSE)
