@@ -48,3 +48,33 @@ def test_spline_imputation_changes_missing_values_only():
     recovered = impute_coefficients(corrupted, mask, method="spline")
     np.testing.assert_array_equal(recovered[mask], corrupted[mask])
     assert recovered[0, 2] != 0
+
+
+def test_demosaic_preserves_rgb_order():
+    from multimedia_project import demosaic_grbg
+
+    rgb = np.full((32, 32, 3), [200, 100, 30], dtype=np.uint8)
+    for method in ("bilinear", "vng"):
+        restored = demosaic_grbg(mosaic_grbg(rgb), method)
+        np.testing.assert_array_equal(restored[16, 16], rgb[16, 16])
+
+
+def test_spline_writes_back_to_non_contiguous_blocks():
+    original = np.arange(128, dtype=np.int32).reshape(8, 16)
+    mask = np.ones_like(original, dtype=bool)
+    mask[0, [2, 10]] = False
+    damaged = original.copy()
+    damaged[~mask] = 0
+    recovered = impute_coefficients(damaged, mask, method="spline")
+    np.testing.assert_array_equal(recovered, original)
+
+
+def test_color_nlm_uses_bgr_internally():
+    import cv2
+    from multimedia_project import denoise_rgb
+
+    rng = np.random.default_rng(3)
+    rgb = rng.integers(0, 90, (32, 32, 3), dtype=np.uint8)
+    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    filtered = cv2.fastNlMeansDenoisingColored(bgr, None, 25, 25, 7, 21)
+    np.testing.assert_array_equal(denoise_rgb(rgb, 25), filtered[:, :, ::-1])

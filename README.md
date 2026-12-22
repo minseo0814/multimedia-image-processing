@@ -2,7 +2,9 @@
 
 **Individual project · Multimedia Engineering · October 15 – November 16, 2025**
 
-What can a noisy color sensor recover if it also has a cleaner grayscale view of the same scene? I kept color differences from the sensor and replaced brightness with the aligned grayscale observation. On one simulated scene, reconstruction quality rose from **21.73 to 27.50 dB**.
+**Does an extra brightness image still help after strong color denoising?** On the [bundled reference image](docs/assets/results/reference.png), adding aligned intensity after VNG and color NLM improved mean PSNR from **30.71 to 34.79 dB** over five noise draws. The [paired comparison](#paired-comparison) holds the color pipeline fixed.
+
+### Original coursework comparison · 2025
 
 <table>
 <tr><th align="center">Bayer only</th><th align="center">Bayer + intensity</th></tr>
@@ -11,7 +13,7 @@ What can a noisy color sensor recover if it also has a cleaner grayscale view of
 </table>
 
 
-Look at the sky above the ridgeline and the reflection below it. The fused image has fewer colored speckles. Both paths use the same noisy Bayer frame. Only the second receives a cleaner brightness measurement, so the gain includes the value of that extra input.
+Look at the sky above the ridgeline and the reflection below it. The fused image has fewer colored speckles. Both paths use the same noisy Bayer frame. Only the second receives a cleaner brightness measurement, and the filtering order also changes. The 5.77 dB gap measures both changes together.
 
 **My contribution** — I built the sensor simulation, chose the comparison methods, designed the brightness fusion and coefficient recovery experiments, and evaluated the outputs. OpenCV supplies the interpolation, denoising and transform primitives.
 
@@ -177,6 +179,29 @@ return cv2.cvtColor(ycrcb, cv2.COLOR_YCrCb2RGB)
 
 The clean case uses an ideal brightness reference. The noisy case changes both the available information and the filtering path. A physical sensor pair would also introduce alignment and exposure differences.
 
+### Paired comparison
+
+The original baseline filtered a single-channel mosaic before demosaicing. A stronger baseline restores color first and denoises it with non-local means (NLM). This matters because strong color denoising alone outperformed the original fusion path in the rerun.
+
+| Pipeline | Mean PSNR · five seeds |
+|:---|---:|
+| Mosaic NLM → VNG | 21.79 dB |
+| VNG → intensity fusion | 27.51 dB |
+| VNG → color NLM (h = 10) | 27.30 dB |
+| VNG → color NLM (h = 25) | **30.71 dB** |
+| VNG → color NLM (h = 25) → intensity fusion | **34.79 dB** |
+
+**Paired gain: +4.09 dB**, calculated before rounding. Both final rows share the same denoised color array. Only the last row replaces Y. The grayscale input is simulated from the same scene with less noise and perfect registration.
+
+The original camera file was unavailable. This rerun uses the report illustration cropped to 550 × 686 pixels, seeds 0–4, RGB noise σ = 25 per channel and intensity noise σ = 5. Each seed shares its inputs across methods. Color NLM uses equal luminance and chroma strengths and 7 × 7 / 21 × 21 windows. Five draws measure noise variation on one scene.
+
+```bash
+python compare_fusion.py
+python compare_fusion.py path/to/another-image.png
+```
+
+[Comparison script](compare_fusion.py) · [Per-seed PSNR and differences](docs/fusion-results.csv)
+
 ---
 
 ## JPEG transforms
@@ -286,14 +311,15 @@ python -m pip install pytest
 python -m pytest -q
 ```
 
-The four original tests passed on commit `88c3922`. Two additional checks exposed edge cases in that CLI. These are separate from the 2025 coursework measurements.
+**Fixed in this repository.** All seven tests passed locally with OpenCV 4.14.0 and 5.1.0. The regression tests cover GRBG order, spline writeback across adjacent blocks and the BGR interface of color NLM.
 
-| Diagnostic | Original CLI | Expected |
-|:---|:---|:---|
-| Solid RGB patch, center pixel | (30, 100, 200) | **(200, 100, 30)** |
-| Spline, missing index 2 in an 8 × 16 ramp | 0 | **2** |
+| CLI check · reference.png, seed 42 | Before fixes | Fixed |
+|:---|---:|---:|
+| VNG | 15.94 dB | 46.06 dB |
+| Noisy intensity fusion | 15.91 dB | 27.47 dB |
+| Spline | 21.58 dB | 19.70 dB |
 
-I verified a separate local patch with OpenCV 5.1.0. Explicit GRBG conversion codes preserved channel order for both algorithms. Assigning through `block.flat` wrote predictions back even when each block occupied only part of a row. All six tests passed with the patch. These checks verify implementation behavior, not image quality.
+Explicit GRBG conversion codes preserve RGB channel order. The NLM wrapper converts RGB to BGR and back. Spline estimates now write through `block.flat` even on non-contiguous blocks. Zero filling scored 21.58 dB, so spline interpolation performed worse on this example.
 
 ### Scope and sources
 

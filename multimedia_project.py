@@ -67,10 +67,17 @@ def demosaic_grbg(
 ) -> np.ndarray:
     """Reconstruct RGB data from a GRBG Bayer image."""
     code = {
-        "bilinear": cv2.COLOR_BAYER_GR2RGB,
-        "vng": cv2.COLOR_BAYER_GR2RGB_VNG,
+        "bilinear": cv2.COLOR_BayerGRBG2RGB,
+        "vng": cv2.COLOR_BayerGRBG2RGB_VNG,
     }[method]
     return cv2.demosaicing(bayer, code)
+
+
+def denoise_rgb(image_rgb: np.ndarray, h: float = 10) -> np.ndarray:
+    """Run OpenCV color NLM in its native BGR order and return RGB."""
+    bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
+    result = cv2.fastNlMeansDenoisingColored(bgr, None, h, h, 7, 21)
+    return cv2.cvtColor(result, cv2.COLOR_BGR2RGB)
 
 
 def image_metrics(reference: np.ndarray, candidate: np.ndarray) -> dict[str, float]:
@@ -232,7 +239,7 @@ def impute_coefficients(
             for col in range(0, result.shape[1], 8):
                 block = result[row : row + 8, col : col + 8]
                 block_mask = known_mask[row : row + 8, col : col + 8]
-                flat = block.reshape(-1)  # view: assignments update result
+                flat = block.reshape(-1)
                 flat_mask = block_mask.reshape(-1)
                 known_idx = np.flatnonzero(flat_mask)
                 missing_idx = np.flatnonzero(~flat_mask)
@@ -247,7 +254,7 @@ def impute_coefficients(
                         bounds_error=False,
                         fill_value="extrapolate",
                     )
-                    flat[missing_idx] = np.rint(interpolator(missing_idx)).astype(np.int32)
+                    block.flat[missing_idx] = np.rint(interpolator(missing_idx)).astype(np.int32)
         return result
 
     raise ValueError(f"Unknown imputation method: {method}")
@@ -292,9 +299,7 @@ def run_experiments(input_path: Path, output_dir: Path, seed: int = 42) -> dict:
 
     noisy_rgb = add_rgb_noise(image, (20, 15, 25), rng)
     noisy_bayer = mosaic_grbg(noisy_rgb)
-    demosaic_first = cv2.fastNlMeansDenoisingColored(
-        demosaic_grbg(noisy_bayer, "vng"), None, 10, 10, 7, 21
-    )
+    demosaic_first = denoise_rgb(demosaic_grbg(noisy_bayer, "vng"))
     denoise_first_bayer = cv2.fastNlMeansDenoising(noisy_bayer, None, 10, 7, 21)
     denoise_first = demosaic_grbg(denoise_first_bayer, "vng")
     noise_order = {
