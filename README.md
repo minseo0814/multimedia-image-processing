@@ -4,12 +4,12 @@
 
 What can a noisy color sensor recover if it also has a cleaner grayscale view of the same scene? I kept color differences from the sensor and replaced brightness with the aligned grayscale observation. On one simulated scene, reconstruction quality rose from **21.73 to 27.50 dB**.
 
-![Bayer-only reconstruction on the left and intensity fusion on the right](docs/assets/fusion-comparison.jpg)
+<table>
+<tr><th align="center">Bayer only</th><th align="center">Bayer + intensity</th></tr>
+<tr><td align="center"><img width="380" alt="Bayer only" src="docs/assets/results/bayer.png"></td><td align="center"><img width="380" alt="Bayer + intensity" src="docs/assets/results/fusion.png"></td></tr>
+<tr><td align="center">21.73 dB</td><td align="center"><strong>27.50 dB</strong> · +5.77 dB</td></tr>
+</table>
 
-| Noisy scene | PSNR | Change |
-|:---|---:|---:|
-| Bayer alone | 21.73 dB | Baseline |
-| **Bayer + grayscale** | **27.50 dB** | **+5.77 dB** |
 
 Look at the sky above the ridgeline and the reflection below it. The fused image has fewer colored speckles. Both paths use the same noisy Bayer frame. Only the second receives a cleaner brightness measurement, so the gain includes the value of that extra input.
 
@@ -80,15 +80,14 @@ flowchart TD
 
 I removed an odd final row or column when necessary. Resizing would interpolate the very pixels used as ground truth. I then passed the same mosaic to both OpenCV methods so that both estimated exactly the same missing samples.
 
-![Reference, bilinear interpolation and VNG reconstruction](docs/assets/demosaicing-comparison.png)
+<table>
+<tr><th align="center">Reference</th><th align="center">Bilinear</th><th align="center">VNG</th></tr>
+<tr><td align="center"><img width="244" alt="Reference" src="docs/assets/results/reference.png"></td><td align="center"><img width="244" alt="Bilinear" src="docs/assets/results/bilinear.png"></td><td align="center"><img width="244" alt="VNG" src="docs/assets/results/vng.png"></td></tr>
+<tr><td align="center">Original RGB</td><td align="center">38.22 dB · 0.9800 SSIM</td><td align="center"><strong>43.25 dB · 0.9901 SSIM</strong></td></tr>
+</table>
 
-| Method | PSNR ↑ | SSIM ↑ |
-|:---|---:|---:|
-| Bilinear | 38.22 dB | 0.9800 |
-| **VNG** | **43.25 dB** | **0.9901** |
-| **Difference** | **+5.03 dB** | **+0.0101** |
 
-Bilinear interpolation averages nearby samples. VNG uses local gradients to choose directions, which can reduce averaging across an edge. Both pixel fidelity (PSNR) and structural similarity (SSIM) favored VNG on this image, so I used it in the noise experiments.
+VNG improved PSNR by **5.03 dB** and SSIM by **0.0101** over bilinear interpolation. Bilinear interpolation averages nearby samples. VNG uses local gradients to choose directions, which can reduce averaging across an edge. Both pixel fidelity (PSNR) and structural similarity (SSIM) favored VNG on this image, so I used it in the noise experiments.
 
 ---
 
@@ -112,12 +111,22 @@ flowchart TD
  classDef test fill:#FFEDBC,stroke:#B88318,color:#553914
 ```
 
-![Noisy sensor input and the two processing orders](docs/assets/noise-order-comparison.png)
+<table>
+<tr><th align="center">Denoise → Demosaic</th><th align="center">Demosaic → Denoise</th></tr>
+<tr><td align="center"><img width="380" alt="Denoise → Demosaic" src="docs/assets/results/filter-first.png"></td><td align="center"><img width="380" alt="Demosaic → Denoise" src="docs/assets/results/color-first.png"></td></tr>
+<tr><td align="center">≈25.0 dB</td><td align="center"><strong>≈30.9 dB</strong></td></tr>
+</table>
 
-| First operation | Second operation | PSNR ↑ |
-|:---|:---|---:|
-| Grayscale NLM | VNG | ≈25.0 dB |
-| **VNG** | **Color NLM** | **≈30.9 dB** |
+
+<details>
+<summary>View the two noisy inputs</summary>
+
+<table>
+<tr><th align="center">Noisy RGB</th><th align="center">Noisy Bayer</th></tr>
+<tr><td align="center"><img width="380" alt="Noisy RGB" src="docs/assets/results/noisy-rgb.png"></td><td align="center"><img width="380" alt="Noisy Bayer" src="docs/assets/results/noisy-bayer.png"></td></tr>
+</table>
+
+</details>
 
 Non-local means (NLM) compares similar patches. Before reconstruction, adjacent samples can represent different colors. After reconstruction, the color filter can compare full RGB neighborhoods. Both filters used a 7 × 7 template and a 21 × 21 search window.
 
