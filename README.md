@@ -1,8 +1,90 @@
-# Multimedia Image Processing Experiments
+# Bayer Image Reconstruction & JPEG Coefficient Loss
 
-[한국어](#-한국어) · [English](#-english)
+**Individual coursework · 15 October – 16 November 2025**  
+멀티미디어공학 개인 프로젝트 · **2025.10.15 – 2025.11.16**
 
----
+[English](#-english) · [한국어](#-한국어) · [Architecture](#architecture)
+
+I simulated a color sensor and tested how to recover an image when color samples are noisy or transform coefficients go missing. I designed the comparisons, implemented the processing steps using Python and OpenCV, and evaluated them against the source image.
+
+**One-image case study.** With simulated RGB noise σ=25 and an aligned intensity observation at σ=5, the fused pipeline scored **27.50 dB** versus **21.73 dB** for Bayer alone. The 5.77 dB gap includes the benefit of the extra input.
+
+제가 직접 구성한 두 실험은 같은 사진에서 출발합니다. 색 복원에서는 잡음이 적은 밝기 정보를 결합했고, 압축 실험에서는 계수 오류의 종류에 따라 복원 품질이 얼마나 달라지는지 비교했습니다.
+
+## Architecture
+
+Teal boxes show the steps I implemented or integrated. Gray boxes show data. The diagrams follow the current CLI.  
+청록색은 직접 구성한 처리 단계, 회색은 데이터입니다. 그림은 현재 저장소의 실행 코드 기준입니다.
+
+### 1. System overview · 전체 구조
+
+```mermaid
+flowchart TD
+ A["Photo"] --> B["Load and crop RGB"]
+ B --> C["Simulate Bayer sampling"]
+ C --> D["Restore color and compare filters"]
+ B --> E["Grayscale and block DCT"]
+ E --> F["Quantize and simulate damage"]
+ F --> G["Reconstruct grayscale"]
+ D --> H["Evaluate against reference"]
+ G --> H
+ H --> I["Metrics and plots"]
+ class B,C,D,E,F,G,H mine
+ class A,I data
+ classDef mine fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+ classDef data fill:#f1f5f9,stroke:#64748b,color:#0f172a
+```
+
+Both experiments start from the same RGB reference. A separate grayscale branch isolates compression effects from demosaicing errors. Each branch compares its output with the matching reference.
+
+### 2. Reference paths · 기준 영상 데이터 흐름
+
+```mermaid
+flowchart TD
+ A["load_rgb"] -->|"RGB uint8 H×W×3"| B["mosaic_grbg"]
+ B -->|"Bayer uint8 H×W"| C["demosaic_grbg"]
+ C -->|"RGB uint8 H×W×3"| D["image_metrics"]
+ A -->|"Reference uint8 H×W×3"| D
+ A -->|"RGB uint8 H×W×3"| E["RGB to gray"]
+ E -->|"Gray uint8 H×W"| F["dct_quantize"]
+ F -->|"Padded int32 coefficients P×Q"| G["restore_from_quantized and crop"]
+ G -->|"Gray uint8 H×W"| H["image_metrics"]
+ E -->|"Reference uint8 H×W"| H
+ D -->|"PSNR and SSIM floats"| I["metrics.json"]
+ H -->|"PSNR and SSIM floats"| I
+ class A,B,C,D,E,F,G,H mine
+ class I data
+ classDef mine fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+ classDef data fill:#f1f5f9,stroke:#64748b,color:#0f172a
+```
+
+H and W are the even image dimensions. P and Q round each dimension up to a multiple of eight. The CLI crops the reconstruction before scoring, whereas the original coursework included padding in JPEG metrics.
+
+### 3. Intensity fusion · 밝기 결합 상세
+
+```mermaid
+flowchart TD
+ A["Reference RGB"] --> B["add_rgb_noise · sigma 25"]
+ B --> C["mosaic_grbg"]
+ C --> D["Single-channel NLM then VNG"]
+ C --> E["VNG demosaicing"]
+ A --> F["Grayscale plus noise · sigma 5"]
+ F --> G["Intensity NLM"]
+ E -->|"RGB provides Cr and Cb"| H["fuse_intensity · replace Y"]
+ G -->|"Denoised Y"| H
+ D --> I["image_metrics"]
+ H --> I
+ A -->|"Reference"| I
+ class B,C,D,E,F,G,H,I mine
+ class A data
+ classDef mine fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+ classDef data fill:#f1f5f9,stroke:#64748b,color:#0f172a
+```
+
+Both paths share the same noisy Bayer frame. I kept chroma from VNG and replaced luminance with a denoised grayscale observation. The extra observation is simulated from the original photograph, so this experiment assumes perfect registration.
+
+> **Reading the results** · The tables use original report values, not a benchmark of the refactored CLI. The order comparison also changes the NLM variant.  
+> **결과 해석** · 표는 과제 당시 보고서 기준입니다. 현재 코드는 패딩을 제외하고 평가하며, 잡음 제거 순서 실험에서는 필터 종류도 함께 달라집니다.
 
 # 🇰🇷 한국어
 
@@ -33,8 +115,7 @@
 | 채널 잡음 환경의 처리 순서 | Denoise -> demosaic 25.00 dB | Demosaic -> denoise **30.87 dB** |
 | 깨끗한 intensity 결합 | VNG 43.25 dB | VNG + intensity **44.85 dB** |
 | 잡음 환경의 하이브리드 센싱 | Bayer only 21.73 dB | Bayer + intensity **27.50 dB** |
-| JPEG 복원 | - | **39.46 dB / SSIM 0.9964** |
-| 10% 계수 손실 복원 | Zero 22.01 dB | DC/AC hybrid **33.67 dB** |
+| JPEG 복원 | - | **39.46 dB** |
 
 ## 시각적 결과
 
@@ -60,29 +141,13 @@ VNG는 Bilinear의 38.22 dB보다 높은 43.25 dB를 기록했습니다. 채널�
 
 ![원본 grayscale 영상과 JPEG 방식 DCT 복원 결과](docs/assets/jpeg-reconstruction.png)
 
-8x8 DCT와 양자화 파이프라인은 영상을 PSNR 39.46 dB, SSIM 0.9964로 복원했습니다. 서로 다른 계수 손상은 역변환 후 공간 영역에서 손상 유형별로 구분되는 artifact를 만들었습니다.
+8x8 DCT와 양자화 파이프라인은 영상을 PSNR 39.46 dB로 복원했습니다. 서로 다른 계수 손상은 역변환 후 공간 영역에서 손상 유형별로 구분되는 artifact를 만들었습니다.
 
 ![Additive, dropout, sign-flip 및 shift 계수 손상 비교](docs/assets/coefficient-corruption.png)
 
 ### 재현성 관련 정정
 
-원본 노트북은 cubic-spline 복원 결과가 손상 전 기준 성능과 동일하다고 보고했습니다. 코드 검토 결과 `flatten()`이 반환한 임시 배열에 값을 대입했고, 복원 배열도 손상된 계수가 아닌 원본 계수에서 시작한 문제가 확인됐습니다. 리팩터링한 구현은 손상된 계수 배열에서 시작하고 reshape한 view에 직접 값을 기록하도록 수정했습니다. 따라서 원본 Spline 수치는 유효한 결과로 제시하지 않으며, 현재 버전으로 다시 측정해야 합니다.
-
-## 처리 파이프라인
-
-```mermaid
-flowchart LR
-    RGB[RGB image] --> BAYER[GRBG Bayer sampling]
-    BAYER --> DEMOSAIC[Bilinear / VNG]
-    DEMOSAIC --> DENOISE[Noise removal]
-    INTENSITY[Optional intensity image] --> FUSION[Y-channel fusion]
-    DEMOSAIC --> FUSION
-    RGB --> GRAY[Grayscale]
-    GRAY --> DCT[8x8 DCT + quantization]
-    DCT --> CORRUPT[Coefficient corruption]
-    CORRUPT --> RECOVER[Coefficient recovery]
-    RECOVER --> IDCT[Dequantization + IDCT]
-```
+원본 DC/AC 복원은 소실 전 이웃 계수를 읽었고, 스플라인은 원본 복사본에서 시작해 임시 배열에만 기록했습니다. 현재 DC/AC 구현은 마스크로 유효한 이웃을 고릅니다. 스플라인은 8×8 부분 배열을 펼칠 때 복사본이 생길 수 있어 기록 여부를 추가 검증해야 합니다. 두 방식의 기존 점수와 표·화면이 다른 JPEG SSIM은 제외했습니다.
 
 ## 설치 및 실행
 
@@ -156,8 +221,7 @@ The following values were measured in the original report using one 774x620 inpu
 | Processing order under channel noise | Denoise -> demosaic 25.00 dB | Demosaic -> denoise **30.87 dB** |
 | Clean intensity fusion | VNG 43.25 dB | VNG + intensity **44.85 dB** |
 | Noisy hybrid sensing | Bayer only 21.73 dB | Bayer + intensity **27.50 dB** |
-| JPEG reconstruction | - | **39.46 dB / SSIM 0.9964** |
-| 10% coefficient loss recovery | Zero 22.01 dB | DC/AC hybrid **33.67 dB** |
+| JPEG reconstruction | - | **39.46 dB** |
 
 ## Visual Results
 
@@ -183,29 +247,13 @@ Replacing the reconstructed luminance channel with an aligned intensity observat
 
 ![Original grayscale image and JPEG-style DCT reconstruction](docs/assets/jpeg-reconstruction.png)
 
-The 8x8 DCT and quantization pipeline reconstructed the image at 39.46 dB with an SSIM of 0.9964. Coefficient-level perturbations show how different error models produce distinct spatial artifacts after inverse transformation.
+The 8x8 DCT and quantization pipeline reconstructed the image at 39.46 dB. Coefficient-level perturbations show how different error models produce distinct spatial artifacts after inverse transformation.
 
 ![Visual effects of additive, dropout, sign-flip, and shift coefficient corruption](docs/assets/coefficient-corruption.png)
 
 ### Reproducibility Correction
 
-The original notebook reported baseline-level performance for cubic-spline recovery. Code review found that the assignment operated on a temporary array returned by `flatten()` and that the recovery array started from the uncorrupted coefficients. The refactored implementation starts from the corrupted coefficient array and writes through a reshaped view. The original spline result is therefore intentionally not presented as a valid project outcome and must be re-measured with this version.
-
-## Pipeline
-
-```mermaid
-flowchart LR
-    RGB[RGB image] --> BAYER[GRBG Bayer sampling]
-    BAYER --> DEMOSAIC[Bilinear / VNG]
-    DEMOSAIC --> DENOISE[Noise removal]
-    INTENSITY[Optional intensity image] --> FUSION[Y-channel fusion]
-    DEMOSAIC --> FUSION
-    RGB --> GRAY[Grayscale]
-    GRAY --> DCT[8x8 DCT + quantization]
-    DCT --> CORRUPT[Coefficient corruption]
-    CORRUPT --> RECOVER[Coefficient recovery]
-    RECOVER --> IDCT[Dequantization + IDCT]
-```
+The original DC/AC method could read lost neighbors from the clean coefficients. The CLI checks the validity mask. The original spline method started with intact coefficients and wrote to a temporary copy. In the CLI, reshaping a non-contiguous block can still create a copy, so write-back needs verification. Both historical recovery scores are excluded, as is JPEG SSIM because the table and screenshot disagree.
 
 ## Installation and Usage
 
@@ -247,3 +295,4 @@ The complete course report is excluded because it contains personal identifiers.
 ## License
 
 MIT
+
